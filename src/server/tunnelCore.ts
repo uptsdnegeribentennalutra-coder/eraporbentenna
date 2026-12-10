@@ -477,30 +477,38 @@ title RaporHub Tunnel Agent - ${params.slug}
 echo Menghubungkan http://localhost:${params.localPort} ke RaporHub...
 
 set "PS_EXE="
-if exist "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" set "PS_EXE=%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-if not defined PS_EXE if exist "%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe" set "PS_EXE=%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"
-if not defined PS_EXE if exist "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" set "PS_EXE=C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-if not defined PS_EXE (
-  for %%X in (powershell.exe pwsh.exe) do (
-    if not defined PS_EXE if not "%%~$PATH:X"=="" set "PS_EXE=%%~$PATH:X"
-  )
-)
-if not defined PS_EXE (
-  echo [GAGAL] Windows PowerShell tidak ditemukan di sistem Windows ini.
-  echo Silakan unduh "Versi Node.js (.mjs)" dari Konsol RaporHub sebagai alternatif.
-  pause
-  exit /b 1
-)
+if exist "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" goto :PS_SYS32
+if exist "%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe" goto :PS_SYS64
+if exist "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" goto :PS_WIN32
+for %%X in (powershell.exe pwsh.exe) do if not "%%~$PATH:X"=="" set "PS_EXE=%%~$PATH:X"
+if defined PS_EXE goto :PS_FOUND
+echo [GAGAL] Windows PowerShell tidak ditemukan di sistem Windows ini.
+echo Silakan unduh "Versi Node.js (.mjs)" dari Konsol RaporHub sebagai alternatif.
+pause
+exit /b 1
 
+:PS_SYS32
+set "PS_EXE=%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+goto :PS_FOUND
+
+:PS_SYS64
+set "PS_EXE=%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"
+goto :PS_FOUND
+
+:PS_WIN32
+set "PS_EXE=C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+goto :PS_FOUND
+
+:PS_FOUND
 set "RH_BAT=%~f0"
 set "PS_TMP=%TEMP%\\raporhub-agent-%RANDOM%-%RANDOM%.ps1"
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText($env:RH_BAT,[Text.Encoding]::UTF8);$m='::POWERSHELL_'+'SCRIPT_START::';$i=$c.LastIndexOf($m);if($i -ge 0){[IO.File]::WriteAllText($env:PS_TMP,$c.Substring($i+$m.Length).TrimStart(),(New-Object System.Text.UTF8Encoding($false)))}"
-if not exist "%PS_TMP%" (
-  echo [GAGAL] Gagal menyiapkan file agen sementara di %TEMP%.
-  pause
-  exit /b 1
-)
+if exist "%PS_TMP%" goto :PS_RUN
+echo [GAGAL] Gagal menyiapkan file agen sementara di %TEMP%.
+pause
+exit /b 1
 
+:PS_RUN
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS_TMP%"
 set "RH_EXIT=%ERRORLEVEL%"
 del "%PS_TMP%" >nul 2>&1

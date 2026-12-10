@@ -497,47 +497,122 @@ export function TunnelServerView({
     }
   }
 
-  function handleDownloadQuickTunnelBat() {
+  function buildQuickTunnelBatText(): string {
     const safePort = Math.max(1, Math.min(65535, Math.round(quickPort || 8535)));
-    const batLines = [
+    return [
       '@echo off',
       'setlocal',
-      `title Onlinekan e-Rapor Lokal (Port ${safePort})`,
-      `echo Menyiapkan tunnel publik untuk http://localhost:${safePort}...`,
+      `title Onlinekan e-Rapor Lokal - Port ${safePort}`,
+      'echo ========================================================================',
+      `echo   RaporHub - Onlinekan http://localhost:${safePort} ke Internet`,
+      'echo ========================================================================',
       'echo.',
+      '',
       'set "CF_EXE="',
       'for %%X in (cloudflared.exe) do if not "%%~$PATH:X"=="" set "CF_EXE=%%~$PATH:X"',
-      'if not defined CF_EXE if exist "%TEMP%\\cloudflared.exe" set "CF_EXE=%TEMP%\\cloudflared.exe"',
-      'if not defined CF_EXE (',
-      '  set "PS_EXE="',
-      '  if exist "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" set "PS_EXE=%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"',
-      '  if not defined PS_EXE if exist "%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe" set "PS_EXE=%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"',
-      '  if not defined PS_EXE if exist "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" set "PS_EXE=C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"',
-      '  if not defined PS_EXE (',
-      '    echo [GAGAL] PowerShell tidak ditemukan untuk mengunduh cloudflared.',
-      '    pause',
-      '    exit /b 1',
-      '  )',
-      '  echo Mengunduh agen resmi cloudflared (sekali saja)...',
-      '  "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "try{[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType](3072 -bor 768 -bor 192)}catch{};$ProgressPreference=\'SilentlyContinue\';Invoke-WebRequest -UseBasicParsing -Uri \'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe\' -OutFile (Join-Path $env:TEMP \'cloudflared.exe\')"',
-      '  if exist "%TEMP%\\cloudflared.exe" set "CF_EXE=%TEMP%\\cloudflared.exe"',
-      ')',
-      'if not defined CF_EXE (',
-      '  echo [GAGAL] Tidak dapat menyiapkan cloudflared.exe. Periksa koneksi internet Anda.',
-      '  pause',
-      '  exit /b 1',
-      ')',
+      'if defined CF_EXE goto :RUN_TUNNEL',
+      'if exist "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\cloudflared.exe" goto :USE_WINGET',
+      'if exist "%ProgramFiles%\\cloudflared\\cloudflared.exe" goto :USE_PF64',
+      'if exist "%ProgramFiles(x86)%\\cloudflared\\cloudflared.exe" goto :USE_PF32',
+      '',
+      'set "CF_DIR=%LOCALAPPDATA%\\RaporHub"',
+      'if not exist "%CF_DIR%" mkdir "%CF_DIR%"',
+      'set "CF_EXE=%CF_DIR%\\cloudflared.exe"',
+      'if exist "%CF_EXE%" goto :RUN_TUNNEL',
+      '',
+      'set "CF_BIN=cloudflared-windows-amd64.exe"',
+      'if /I "%PROCESSOR_ARCHITECTURE%"=="x86" if not defined PROCESSOR_ARCHITEW6432 set "CF_BIN=cloudflared-windows-386.exe"',
+      'set "CF_URL=https://github.com/cloudflare/cloudflared/releases/latest/download/%CF_BIN%"',
+      '',
+      'echo Mengunduh agen resmi cloudflared (sekitar 35 MB, hanya sekali)...',
+      'echo Sumber: %CF_URL%',
+      'echo.',
+      'if exist "%SystemRoot%\\System32\\curl.exe" goto :DL_CURL',
+      'goto :FIND_PS',
+      '',
+      ':USE_WINGET',
+      'set "CF_EXE=%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\cloudflared.exe"',
+      'goto :RUN_TUNNEL',
+      '',
+      ':USE_PF64',
+      'set "CF_EXE=%ProgramFiles%\\cloudflared\\cloudflared.exe"',
+      'goto :RUN_TUNNEL',
+      '',
+      ':USE_PF32',
+      'set "CF_EXE=%ProgramFiles(x86)%\\cloudflared\\cloudflared.exe"',
+      'goto :RUN_TUNNEL',
+      '',
+      ':DL_CURL',
+      '"%SystemRoot%\\System32\\curl.exe" -L -f --progress-bar -o "%CF_EXE%.tmp" "%CF_URL%"',
+      'if %ERRORLEVEL% NEQ 0 goto :DL_CURL_NOREVOKE',
+      'if exist "%CF_EXE%.tmp" move /y "%CF_EXE%.tmp" "%CF_EXE%" >nul',
+      'if exist "%CF_EXE%" goto :RUN_TUNNEL',
+      '',
+      ':DL_CURL_NOREVOKE',
+      'del "%CF_EXE%.tmp" >nul 2>&1',
+      '"%SystemRoot%\\System32\\curl.exe" -L -f --ssl-no-revoke --progress-bar -o "%CF_EXE%.tmp" "%CF_URL%"',
+      'if %ERRORLEVEL% NEQ 0 goto :CURL_FAIL',
+      'if exist "%CF_EXE%.tmp" move /y "%CF_EXE%.tmp" "%CF_EXE%" >nul',
+      'if exist "%CF_EXE%" goto :RUN_TUNNEL',
+      '',
+      ':CURL_FAIL',
+      'del "%CF_EXE%.tmp" >nul 2>&1',
+      'echo Gagal mengunduh via curl, mencoba lewat PowerShell...',
+      '',
+      ':FIND_PS',
+      'set "PS_EXE="',
+      'if exist "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" goto :SET_PS64',
+      'if exist "%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe" goto :SET_PS32',
+      'if exist "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" goto :SET_PSWIN',
+      'for %%X in (powershell.exe pwsh.exe) do if not "%%~$PATH:X"=="" set "PS_EXE=%%~$PATH:X"',
+      'if defined PS_EXE goto :DL_PS',
+      'echo [GAGAL] Tidak menemukan curl.exe atau PowerShell untuk mengunduh agen.',
+      'goto :END_ERR',
+      '',
+      ':SET_PS64',
+      'set "PS_EXE=%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"',
+      'goto :DL_PS',
+      '',
+      ':SET_PS32',
+      'set "PS_EXE=%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"',
+      'goto :DL_PS',
+      '',
+      ':SET_PSWIN',
+      'set "PS_EXE=C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"',
+      'goto :DL_PS',
+      '',
+      ':DL_PS',
+      '"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=3072; $ProgressPreference=\'SilentlyContinue\'; Invoke-WebRequest -UseBasicParsing -Uri $env:CF_URL -OutFile ($env:CF_EXE+\'.tmp\')"',
+      'if exist "%CF_EXE%.tmp" move /y "%CF_EXE%.tmp" "%CF_EXE%" >nul',
+      'if exist "%CF_EXE%" goto :RUN_TUNNEL',
+      '',
+      ':END_ERR',
+      'echo.',
+      'echo [GAGAL] Tidak bisa mengunduh atau menjalankan cloudflared.exe.',
+      'echo Pastikan koneksi internet aktif dan tidak diblokir antivirus/firewall.',
+      'pause',
+      'exit /b 1',
+      '',
+      ':RUN_TUNNEL',
       'echo.',
       'echo ========================================================================',
-      `echo   Salin tautan https://....trycloudflare.com yang muncul di bawah ini`,
-      'echo   lalu bagikan ke WhatsApp / grup guru untuk langsung membuka e-Rapor!',
-      'echo   Biarkan jendela ini tetap terbuka selama guru bekerja.',
+      'echo   TUNNEL SIAP! Tunggu 3-5 detik hingga muncul tautan berakhiran:',
+      'echo   https://........trycloudflare.com',
+      'echo   Salin tautan tersebut dan bagikan ke guru untuk langsung mengakses!',
+      'echo   JANGAN TUTUP jendela ini selama guru mengisi e-Rapor.',
       'echo ========================================================================',
       'echo.',
       `"%CF_EXE%" tunnel --url http://localhost:${safePort}`,
+      'echo.',
+      'echo Tunnel berhenti.',
       'pause',
+      '',
     ].join('\r\n');
+  }
 
+  function handleDownloadQuickTunnelBat() {
+    const safePort = Math.max(1, Math.min(65535, Math.round(quickPort || 8535)));
+    const batLines = buildQuickTunnelBatText();
     const blob = new Blob([batLines], { type: 'application/x-bat;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -560,11 +635,14 @@ export function TunnelServerView({
   }
 
   if (backendMode === 'static-only') {
+    const safeQuickPort = Math.max(1, Math.min(65535, Math.round(quickPort || 8535)));
+    const quickOneLiner = `(if not exist "%LOCALAPPDATA%\\RaporHub\\cloudflared.exe" (mkdir "%LOCALAPPDATA%\\RaporHub" 2>nul & "%SystemRoot%\\System32\\curl.exe" -L -f --ssl-no-revoke -o "%LOCALAPPDATA%\\RaporHub\\cloudflared.exe" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe)) && "%LOCALAPPDATA%\\RaporHub\\cloudflared.exe" tunnel --url http://localhost:${safeQuickPort}`;
+
     return (
       <div className="space-y-6">
         <div className="pb-4 border-b border-slate-200">
           <h1 className="text-xl font-bold text-slate-900">
-            Online-kan e-Rapor Lokal (http://localhost:{quickPort})
+            Online-kan e-Rapor Lokal (http://localhost:{safeQuickPort})
           </h1>
           <p className="text-sm text-slate-600 mt-1">
             Anda sedang membuka tautan hosting statis (<code className="font-mono text-xs">{window.location.hostname}</code>), sehingga server relay backend tidak aktif di domain ini. Anda tetap bisa langsung membuat URL online untuk guru dalam 1 klik.
@@ -580,7 +658,7 @@ export function TunnelServerView({
                   Cara Instan: Unduh 1-Klik Tunnel Windows (.bat)
                 </h2>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  File ini otomatis menjalankan tunnel HTTPS terenkripsi langsung dari laptop Admin (<code className="font-mono">http://localhost:{quickPort}</code>) ke internet tanpa akun, tanpa ubah Wi-Fi, dan guru cukup klik 1 URL saja.
+                  File ini otomatis menjalankan tunnel HTTPS terenkripsi langsung dari laptop Admin (<code className="font-mono">http://localhost:{safeQuickPort}</code>) ke internet tanpa akun, tanpa ubah Wi-Fi, dan guru cukup klik 1 URL saja.
                 </p>
               </div>
             </div>
@@ -607,8 +685,33 @@ export function TunnelServerView({
                 className="px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
               >
                 <Download className="w-4 h-4" aria-hidden="true" />
-                <span>Unduh Onlinekan-eRapor-{quickPort}.bat</span>
+                <span>Unduh Onlinekan-eRapor-{safeQuickPort}.bat</span>
               </button>
+            </div>
+
+            <p className="text-xs text-slate-500">
+              Jika Windows SmartScreen muncul saat file <code className="font-mono">.bat</code> diklik 2x, klik <strong>More info</strong> lalu <strong>Run anyway</strong> — atau jalankan langsung perintah CMD di bawah.
+            </p>
+
+            <div className="pt-3 border-t border-slate-100 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+                <span>Alternatif tanpa file .bat (tempel ke Command Prompt / CMD Windows):</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(quickOneLiner);
+                    setCopiedCmd(true);
+                    setTimeout(() => setCopiedCmd(false), 2000);
+                  }}
+                  className="font-semibold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                >
+                  {copiedCmd ? <Check className="w-3 h-3" aria-hidden="true" /> : <Copy className="w-3 h-3" aria-hidden="true" />}
+                  <span>{copiedCmd ? 'Tersalin' : 'Salin Perintah'}</span>
+                </button>
+              </div>
+              <pre className="p-2.5 rounded-lg bg-slate-900 text-slate-100 text-xs font-mono overflow-x-auto">
+                {quickOneLiner}
+              </pre>
             </div>
 
             <div className="pt-3 border-t border-slate-100 space-y-3">
