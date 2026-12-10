@@ -329,16 +329,20 @@ export function TunnelServerView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passcode: passcodeInput.trim() }),
       });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Gagal mengautentikasi sandi Admin.');
+      const isJson = res.headers.get('content-type')?.includes('application/json') ?? false;
+      const data = isJson ? ((await res.json()) as { token?: string; error?: string }) : null;
+      if (!res.ok || !data?.token) {
+        setAuthError(
+          data?.error ||
+            `Server otorisasi merespons HTTP ${res.status}. Pastikan server aplikasi berjalan dan coba muat ulang.`,
+        );
         return;
       }
       setAdminToken(data.token);
       setPasscodeInput('');
       setAuthStatus((prev) => (prev ? { ...prev, hasClaimedPasscode: true } : prev));
     } catch {
-      setAuthError('Tidak dapat terhubung ke server otorisasi.');
+      setAuthError('Tidak dapat terhubung ke server otorisasi. Muat ulang halaman dan coba lagi.');
     } finally {
       setAuthSubmitting(false);
     }

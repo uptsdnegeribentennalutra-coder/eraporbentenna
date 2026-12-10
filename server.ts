@@ -24,7 +24,7 @@ import {
   validatePort,
   verifySecretHash,
   verifyToken,
-} from './src/server/tunnelCore';
+} from './src/server/tunnelCore.ts';
 
 dotenv.config();
 
