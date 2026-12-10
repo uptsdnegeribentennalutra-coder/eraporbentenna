@@ -1,0 +1,6 @@
+{
+  "name": "RaporHub Sekolah",
+  "description": "Platform kolaborasi pengisian nilai e-Rapor sekolah secara online antar guru tanpa perlu berada dalam satu jaringan lokal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
