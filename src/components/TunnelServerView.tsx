@@ -91,10 +91,16 @@ export function TunnelServerView({
 }: TunnelServerViewProps) {
   // Keep admin token strictly in React memory (never localStorage)
   const [adminToken, setAdminToken] = useState<string>('');
+  const [backendMode, setBackendMode] = useState<'checking' | 'online' | 'static-only'>('checking');
   const [authStatus, setAuthStatus] = useState<AuthStatusInfo | null>(null);
   const [passcodeInput, setPasscodeInput] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  // Static-hosting fallback state (when opened on Share preview CDN without Node backend)
+  const [quickPort, setQuickPort] = useState<number>(8535);
+  const [quickPublicUrl, setQuickPublicUrl] = useState<string>('');
+  const [quickCopied, setQuickCopied] = useState(false);
 
   const [tunnels, setTunnels] = useState<TunnelInfo[]>([]);
   const [selectedSlug, setSelectedSlug] = useState<string>('erapor-sd');
@@ -133,21 +139,25 @@ export function TunnelServerView({
     };
   }, [firebaseUser]);
 
-  // Check server admin passcode status
+  // Check server admin passcode status & detect static-only vs full-stack backend
   useEffect(() => {
     let active = true;
     fetch('/api/admin/auth-status')
-      .then((res) => res.json())
-      .then((data: AuthStatusInfo) => {
-        if (active) setAuthStatus(data);
+      .then(async (res) => {
+        const isJson = res.headers.get('content-type')?.includes('application/json') ?? false;
+        if (!res.ok || !isJson) {
+          if (active) setBackendMode('static-only');
+          return;
+        }
+        const data = (await res.json()) as AuthStatusInfo;
+        if (active) {
+          setAuthStatus(data);
+          setBackendMode('online');
+        }
       })
       .catch(() => {
         if (active) {
-          setAuthStatus({
-            passcodeConfigured: false,
-            hasClaimedPasscode: false,
-            firebaseAuthEnabled: false,
-          });
+          setBackendMode('static-only');
         }
       });
     return () => {
@@ -485,6 +495,170 @@ export function TunnelServerView({
     } catch {
       setActionMsg('Silakan salin teks secara manual.');
     }
+  }
+
+  function handleDownloadQuickTunnelBat() {
+    const safePort = Math.max(1, Math.min(65535, Math.round(quickPort || 8535)));
+    const batLines = [
+      '@echo off',
+      'setlocal',
+      `title Onlinekan e-Rapor Lokal (Port ${safePort})`,
+      `echo Menyiapkan tunnel publik untuk http://localhost:${safePort}...`,
+      'echo.',
+      'set "CF_EXE="',
+      'for %%X in (cloudflared.exe) do if not "%%~$PATH:X"=="" set "CF_EXE=%%~$PATH:X"',
+      'if not defined CF_EXE if exist "%TEMP%\\cloudflared.exe" set "CF_EXE=%TEMP%\\cloudflared.exe"',
+      'if not defined CF_EXE (',
+      '  set "PS_EXE="',
+      '  if exist "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" set "PS_EXE=%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"',
+      '  if not defined PS_EXE if exist "%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe" set "PS_EXE=%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"',
+      '  if not defined PS_EXE if exist "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" set "PS_EXE=C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"',
+      '  if not defined PS_EXE (',
+      '    echo [GAGAL] PowerShell tidak ditemukan untuk mengunduh cloudflared.',
+      '    pause',
+      '    exit /b 1',
+      '  )',
+      '  echo Mengunduh agen resmi cloudflared (sekali saja)...',
+      '  "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "try{[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType](3072 -bor 768 -bor 192)}catch{};$ProgressPreference=\'SilentlyContinue\';Invoke-WebRequest -UseBasicParsing -Uri \'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe\' -OutFile (Join-Path $env:TEMP \'cloudflared.exe\')"',
+      '  if exist "%TEMP%\\cloudflared.exe" set "CF_EXE=%TEMP%\\cloudflared.exe"',
+      ')',
+      'if not defined CF_EXE (',
+      '  echo [GAGAL] Tidak dapat menyiapkan cloudflared.exe. Periksa koneksi internet Anda.',
+      '  pause',
+      '  exit /b 1',
+      ')',
+      'echo.',
+      'echo ========================================================================',
+      `echo   Salin tautan https://....trycloudflare.com yang muncul di bawah ini`,
+      'echo   lalu bagikan ke WhatsApp / grup guru untuk langsung membuka e-Rapor!',
+      'echo   Biarkan jendela ini tetap terbuka selama guru bekerja.',
+      'echo ========================================================================',
+      'echo.',
+      `"%CF_EXE%" tunnel --url http://localhost:${safePort}`,
+      'pause',
+    ].join('\r\n');
+
+    const blob = new Blob([batLines], { type: 'application/x-bat;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Onlinekan-eRapor-${safePort}.bat`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  if (backendMode === 'checking') {
+    return (
+      <div className="max-w-xl mx-auto py-10">
+        <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-600">
+          Memeriksa ketersediaan Server Tunnel RaporHub...
+        </div>
+      </div>
+    );
+  }
+
+  if (backendMode === 'static-only') {
+    return (
+      <div className="space-y-6">
+        <div className="pb-4 border-b border-slate-200">
+          <h1 className="text-xl font-bold text-slate-900">
+            Online-kan e-Rapor Lokal (http://localhost:{quickPort})
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Anda sedang membuka tautan hosting statis (<code className="font-mono text-xs">{window.location.hostname}</code>), sehingga server relay backend tidak aktif di domain ini. Anda tetap bisa langsung membuat URL online untuk guru dalam 1 klik.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+            <div className="flex items-start gap-3 pb-4 border-b border-slate-100">
+              <Laptop className="w-5 h-5 text-teal-700 mt-0.5 shrink-0" aria-hidden="true" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Cara Instan: Unduh 1-Klik Tunnel Windows (.bat)
+                </h2>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  File ini otomatis menjalankan tunnel HTTPS terenkripsi langsung dari laptop Admin (<code className="font-mono">http://localhost:{quickPort}</code>) ke internet tanpa akun, tanpa ubah Wi-Fi, dan guru cukup klik 1 URL saja.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+              <div>
+                <label htmlFor="quick-local-port" className="block text-xs font-medium text-slate-700 mb-1">
+                  Port Aplikasi e-Rapor di Laptop Admin
+                </label>
+                <input
+                  id="quick-local-port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={quickPort}
+                  onChange={(e) => setQuickPort(Number(e.target.value) || 8535)}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleDownloadQuickTunnelBat}
+                className="px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                <span>Unduh Onlinekan-eRapor-{quickPort}.bat</span>
+              </button>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 space-y-3">
+              <label htmlFor="quick-share-url" className="block text-xs font-medium text-slate-700">
+                Tempel URL <code className="font-mono">https://....trycloudflare.com</code> yang muncul di jendela CMD agar mudah disalin:
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="quick-share-url"
+                  type="url"
+                  value={quickPublicUrl}
+                  onChange={(e) => setQuickPublicUrl(e.target.value)}
+                  placeholder="https://contoh-sekolah.trycloudflare.com"
+                  className="flex-1 px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
+                {quickPublicUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(quickPublicUrl);
+                      setQuickCopied(true);
+                      setTimeout(() => setQuickCopied(false), 2000);
+                    }}
+                    className="px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    {quickCopied ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                    <span>{quickCopied ? 'Tersalin' : 'Salin Link Guru'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex items-start gap-2.5 pb-3 border-b border-slate-100">
+              <ShieldCheck className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-slate-900">
+                Ingin Memakai Monitor Guru Bawaan (<code className="font-mono text-xs">/r/erapor-sd</code>)?
+              </h2>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Tautan <strong>Share App</strong> (<code className="font-mono">ais-pre-...</code>) hanya menayangkan berkas statis frontend tanpa server Node.js, sehingga API monitor guru mengembalikan HTTP 404.
+            </p>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Untuk mengaktifkan server relay RaporHub beserta daftar guru online secara real-time, deploy aplikasi lewat tombol <strong>Publish (Deploy ke Cloud Run)</strong> sehingga backend Node.js aktif penuh di URL Cloud Run publik.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   // Gate: require Admin authentication before revealing secret agent downloader or teacher presence
